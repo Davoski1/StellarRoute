@@ -1,5 +1,6 @@
 use crate::admin_audit::{build_admin_audit_entry, emit_admin_audit};
 use crate::error::Result;
+use crate::models::ErrorResponse;
 use crate::middleware::{AdminAuth, RequestId};
 use crate::state::AppState;
 use axum::http::HeaderMap;
@@ -8,13 +9,27 @@ use serde::Deserialize;
 use std::sync::Arc;
 use tracing::info;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CacheFlushRequest {
     pub base: Option<String>,
     pub quote: Option<String>,
 }
 
-/// POST /api/v1/admin/cache/flush
+/// Flush all cache entries or entries matching an optional base/quote payload.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/cache/flush",
+    tag = "admin",
+    request_body = CacheFlushRequest,
+    responses(
+        (status = 200, description = "Cache flush completed", body = serde_json::Value),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 500, description = "Internal server error", body = ErrorResponse),
+    ),
+    security(
+        ("AdminAuth" = [])
+    )
+)]
 pub async fn flush_cache(
     State(state): State<Arc<AppState>>,
     _admin: AdminAuth,
