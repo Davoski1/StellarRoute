@@ -212,6 +212,7 @@ async fn broadcaster_loop(
                     data_freshness: None,
                     midpoint: None,
                     spread_bps: None,
+                    quote_id: None,
                 };
 
                 let msg = ServerMessage::now(ServerPayload::QuoteUpdate {

@@ -42,6 +42,8 @@ pub struct SwapPrepareRequest {
     /// Slippage tolerance in basis points (default: 50).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slippage_bps: Option<u32>,
+    /// Cryptographic fingerprint binding the request parameters to a server-side quote.
+    pub quote_id: String,
 }
 
 /// Response body for `POST /api/v1/swap/prepare`.
@@ -103,11 +105,11 @@ pub struct SwapSubmitResponse {
     )
 )]
 pub async fn prepare_swap(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     _request_id: crate::middleware::RequestId,
     Json(body): Json<SwapPrepareRequest>,
 ) -> Result<Json<ApiResponse<SwapPrepareResponse>>> {
-    validate_prepare_request(&body)?;
+    validate_prepare_request(&body, &state.swap_hmac_secret)?;
 
     Err(ApiError::NotImplemented(
         "swap prepare (transaction building) is not yet available; see \
@@ -156,7 +158,7 @@ pub async fn submit_swap(
 
 // ── Validation ───────────────────────────────────────────────────────────────
 
-fn validate_prepare_request(body: &SwapPrepareRequest) -> Result<()> {
+fn validate_prepare_request(body: &SwapPrepareRequest, hmac_secret: &[u8; 32]) -> Result<()> {
     if body.amount.trim().is_empty() {
         return Err(ApiError::Validation("amount must be non-empty".to_string()));
     }
@@ -180,6 +182,43 @@ fn validate_prepare_request(body: &SwapPrepareRequest) -> Result<()> {
     // never disagree about what counts as a valid route.
     request_route_to_swap_path(&body.route)?;
 
+    // Validate quote_id
+    let min_output = body.min_output.as_deref().unwrap_or("0");
+    let slippage_bps = body.slippage_bps.unwrap_or(50);
+
+    let mut canon_froms = Vec::with_capacity(body.route.hops.len());
+    let mut canon_tos = Vec::with_capacity(body.route.hops.len());
+    for step in &body.route.hops {
+        canon_froms.push(step.from_asset.to_canonical());
+        canon_tos.push(step.to_asset.to_canonical());
+    }
+
+    let fingerprint_hops: Vec<crate::fingerprint::HopFingerprint> = body
+        .route
+        .hops
+        .iter()
+        .enumerate()
+        .map(|(i, step)| crate::fingerprint::HopFingerprint {
+            from_asset: &canon_froms[i],
+            to_asset: &canon_tos[i],
+            source: &step.source,
+        })
+        .collect();
+
+    if !crate::fingerprint::validate_quote_id(
+        hmac_secret,
+        &body.quote_id,
+        &body.amount,
+        min_output,
+        slippage_bps,
+        &fingerprint_hops,
+    ) {
+        return Err(ApiError::Validation(
+            "quote fingerprint mismatch or expired: tampered route, amount, or expired quote"
+                .to_string(),
+        ));
+    }
+
     Ok(())
 }
 
@@ -190,28 +229,56 @@ mod tests {
     use super::*;
     use crate::models::request::AssetPath;
 
+    fn mock_secret() -> [u8; 32] {
+        [1u8; 32]
+    }
+
     fn valid_request() -> SwapPrepareRequest {
+        let route = RouteDryRunPath {
+            hops: vec![crate::routes::simulation_route::RouteDryRunHop {
+                from_asset: AssetPath::parse("native").unwrap(),
+                to_asset: AssetPath::parse("USDC").unwrap(),
+                source: "sdex".to_string(),
+                fee_bps: Some(30),
+                price: Some("0.12".to_string()),
+                venue_ref: Some("sdex-venue".to_string()),
+            }],
+        };
+        let amount = "100";
+        let min_output = "0";
+        let slippage = 50;
+        let expires_at = chrono::Utc::now().timestamp_millis() + 10000;
+        
+        let fingerprint_hops: Vec<crate::fingerprint::HopFingerprint> = vec![
+            crate::fingerprint::HopFingerprint {
+                from_asset: "native",
+                to_asset: "USDC",
+                source: "sdex",
+            }
+        ];
+        
+        let quote_id = crate::fingerprint::create_quote_id(
+            &mock_secret(),
+            amount,
+            min_output,
+            slippage,
+            &fingerprint_hops,
+            expires_at
+        );
+
         SwapPrepareRequest {
-            route: RouteDryRunPath {
-                hops: vec![crate::routes::simulation_route::RouteDryRunHop {
-                    from_asset: AssetPath::parse("native").unwrap(),
-                    to_asset: AssetPath::parse("USDC").unwrap(),
-                    source: "sdex".to_string(),
-                    fee_bps: Some(30),
-                    price: Some("0.12".to_string()),
-                    venue_ref: Some("sdex-venue".to_string()),
-                }],
-            },
-            amount: "100".to_string(),
+            route,
+            amount: amount.to_string(),
             sender: "GABCDEF".to_string(),
             min_output: None,
             slippage_bps: None,
+            quote_id,
         }
     }
 
     #[test]
     fn valid_request_passes_validation() {
-        assert!(validate_prepare_request(&valid_request()).is_ok());
+        assert!(validate_prepare_request(&valid_request(), &mock_secret()).is_ok());
     }
 
     #[test]
@@ -219,7 +286,7 @@ mod tests {
         let mut req = valid_request();
         req.amount = "".to_string();
         assert!(matches!(
-            validate_prepare_request(&req),
+            validate_prepare_request(&req, &mock_secret()),
             Err(ApiError::Validation(_))
         ));
     }
@@ -229,7 +296,7 @@ mod tests {
         let mut req = valid_request();
         req.amount = "0".to_string();
         assert!(matches!(
-            validate_prepare_request(&req),
+            validate_prepare_request(&req, &mock_secret()),
             Err(ApiError::Validation(_))
         ));
     }
@@ -239,7 +306,7 @@ mod tests {
         let mut req = valid_request();
         req.sender = "".to_string();
         assert!(matches!(
-            validate_prepare_request(&req),
+            validate_prepare_request(&req, &mock_secret()),
             Err(ApiError::Validation(_))
         ));
     }
@@ -249,7 +316,7 @@ mod tests {
         let mut req = valid_request();
         req.route = RouteDryRunPath { hops: vec![] };
         assert!(matches!(
-            validate_prepare_request(&req),
+            validate_prepare_request(&req, &mock_secret()),
             Err(ApiError::Validation(_))
         ));
     }

@@ -31,6 +31,12 @@ fn orderbook(bids: Vec<(&str, &str)>, asks: Vec<(&str, &str)>) -> OrderbookRespo
                 total: "0".to_string(),
             })
             .collect(),
+        summary: stellarroute_api::models::OrderbookSummary {
+            bid: None,
+            ask: None,
+            spread_bps: None,
+            midpoint: None,
+        },
         timestamp: 1717171717,
     }
 }
