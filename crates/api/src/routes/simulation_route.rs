@@ -302,6 +302,7 @@ pub async fn simulate_route_dry_run(
         midpoint: None,
         spread_bps: None,
         price_impact: None,
+        quote_id: None,
     };
 
     // Serialisable view of the SwapPath for consumers who want raw engine output.

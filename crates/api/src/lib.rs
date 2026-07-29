@@ -13,6 +13,7 @@ pub mod docs;
 pub mod env_profile;
 pub mod error;
 pub mod exactlyonce;
+pub mod fingerprint;
 pub mod graph;
 pub mod handlers;
 pub mod health_scheduler;

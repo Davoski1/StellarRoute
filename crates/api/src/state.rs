@@ -180,6 +180,8 @@ pub struct AppState {
     pub soroban_simulator: Option<Arc<crate::simulation::SorobanSimulator>>,
     /// Whether to run simulations in realtime/latency-sensitive mode
     pub soroban_simulation_enabled: bool,
+    /// HMAC secret for quote fingerprinting (generated on startup)
+    pub swap_hmac_secret: [u8; 32],
 }
 
 impl AppState {
@@ -222,6 +224,10 @@ impl AppState {
                 crate::simulation::SorobanSimulator::new(cfg)
             });
 
+        let mut swap_hmac_secret = [0u8; 32];
+        use rand::RngCore;
+        rand::thread_rng().fill_bytes(&mut swap_hmac_secret);
+
         Self {
             db,
             cache: None,
@@ -257,6 +263,7 @@ impl AppState {
                 .ok()
                 .and_then(|v| v.parse::<bool>().ok())
                 .unwrap_or(true),
+            swap_hmac_secret,
         }
     }
 
@@ -312,6 +319,10 @@ impl AppState {
                 crate::simulation::SorobanSimulator::new(cfg)
             });
 
+        let mut swap_hmac_secret = [0u8; 32];
+        use rand::RngCore;
+        rand::thread_rng().fill_bytes(&mut swap_hmac_secret);
+
         // Build the AppState value to return, then optionally start background jobs
         let app_state = Self {
             db,
@@ -348,6 +359,7 @@ impl AppState {
                 .ok()
                 .and_then(|v| v.parse::<bool>().ok())
                 .unwrap_or(true),
+            swap_hmac_secret,
         };
 
         // Start cache prewarm job if configured via env `PREWARM_PAIRS`.

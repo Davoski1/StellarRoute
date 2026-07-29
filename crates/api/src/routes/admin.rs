@@ -27,6 +27,9 @@ use crate::{
         (status = 200, description = "Cache flush completed", body = CacheFlushResponse),
         (status = 401, description = "Unauthorized", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse),
+    ),
+    security(
+        ("AdminAuth" = [])
     )
 )]
 pub async fn flush_cache(
