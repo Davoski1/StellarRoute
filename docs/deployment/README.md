@@ -102,6 +102,38 @@ Multi-stage production image for `stellarroute-api`. Build from the repository r
 docker build -f Dockerfile.api -t stellarroute-api:local .
 ```
 
+## Indexer Docker Image (`Dockerfile.indexer`)
+
+Multi-stage production image for `stellarroute-indexer`. Build from the repository root:
+
+```bash
+docker build -f Dockerfile.indexer -t stellarroute-indexer:local .
+```
+
+Runtime behaviour and verification
+
+- The indexer image runs as a non-root user (UID 10001).
+- The process performs an explicit environment validation at startup and will exit
+  with a non-zero status if any required environment variable is missing or empty,
+  including `DATABASE_URL`, `STELLAR_HORIZON_URL`, and `SOROBAN_RPC_URL`. The
+  `ROUTER_CONTRACT_ADDRESS` is validated as a Soroban contract ID unless the
+  development escape hatch `ALLOW_EMPTY_ROUTER=1` is set (refused in production).
+- The container entrypoint runs database migrations before starting worker loops.
+
+Quick verification (from repository root):
+
+```bash
+# Build the indexer image (no host Rust required)
+docker build -f Dockerfile.indexer -t stellarroute-indexer:local .
+
+# Running without required env vars must fail fast (non-zero exit code)
+# The following should exit non-zero when required vars are missing:
+docker run --rm stellarroute-indexer:local; echo $?  # -ne 0  # missing env must fail
+```
+
+CI will build `Dockerfile.indexer` on PRs that touch the indexer crate or the
+Dockerfile (`.github/workflows/docker-images.yml`).
+
 ### Bind address
 
 | Env | Behavior |
