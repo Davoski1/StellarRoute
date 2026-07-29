@@ -783,7 +783,7 @@ pub(crate) async fn compute_quote_response(
         max_staleness_secs: freshness_outcome.max_staleness_secs,
     });
 
-    let response = QuoteResponse {
+    let mut response = QuoteResponse {
         base_asset: asset_path_to_info(&base_asset),
         quote_asset: asset_path_to_info(&quote_asset),
         amount: format!("{:.7}", amount),
@@ -791,7 +791,7 @@ pub(crate) async fn compute_quote_response(
         total: format!("{:.7}", total),
         quote_type: quote_type_str.to_string(),
         degraded: state.external_dependency_health.soroban_breaker_is_open(),
-        path,
+        path: path.clone(),
         timestamp,
         expires_at,
         source_timestamp,
@@ -802,7 +802,38 @@ pub(crate) async fn compute_quote_response(
         midpoint: midpoint.map(|m| format!("{:.7}", m)),
         spread_bps,
         price_impact: None,
+        quote_id: None,
     };
+
+    if let Some(exp) = expires_at {
+        // Need to create temporary strings that outlive the HopFingerprint structs
+        let mut canon_froms = Vec::with_capacity(path.len());
+        let mut canon_tos = Vec::with_capacity(path.len());
+        for step in &path {
+            canon_froms.push(step.from_asset.to_canonical());
+            canon_tos.push(step.to_asset.to_canonical());
+        }
+
+        let fingerprint_hops: Vec<crate::fingerprint::HopFingerprint> = path
+            .iter()
+            .enumerate()
+            .map(|(i, step)| crate::fingerprint::HopFingerprint {
+                from_asset: &canon_froms[i],
+                to_asset: &canon_tos[i],
+                source: &step.source,
+            })
+            .collect();
+
+        let quote_id = crate::fingerprint::create_quote_id(
+            &state.swap_hmac_secret,
+            &response.amount,
+            &response.total,
+            params.slippage_bps(),
+            &fingerprint_hops,
+            exp,
+        );
+        response.quote_id = Some(quote_id);
+    }
 
     if let Some(hook) = &state.replay_capture {
         use stellarroute_routing::health::scorer::HealthScoringConfig;
@@ -2039,6 +2070,7 @@ mod tests {
             data_freshness: None,
             midpoint: Some("1.0450000".to_string()),
             spread_bps: Some(15),
+            quote_id: None,
         }
     }
 

@@ -256,6 +256,9 @@ pub struct QuoteResponse {
     /// Market spread in basis points
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spread_bps: Option<u32>,
+    /// Cryptographic fingerprint/nonce binding quote parameters
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote_id: Option<String>,
 }
 
 /// Single historical price sample for a trading pair.
@@ -870,6 +873,7 @@ mod tests {
             }),
             midpoint: None,
             spread_bps: None,
+            quote_id: None,
         };
 
         let expected = serde_json::to_vec(&quote).expect("serialize expected");
